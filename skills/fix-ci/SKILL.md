@@ -1,198 +1,62 @@
 ---
-description: Diagnose and fix CI/CD build failures
+name: fix-ci
+description: 诊断并修复当前分支或指定 PR/run 的 CI 失败，然后验证最新 head。用户要求调查或修复 CI 时使用；如果还要持续处理评论、冲突和整体可合并状态，应使用 babysit。
 ---
 
-# Fix CI Error
+# 修复 CI
 
-Diagnose and repair continuous integration build failures automatically.
+找到有证据支持的根因，实施最小范围修复并在本地验证。不得根据过期日志猜测，也不得
+削弱检查来获得绿色结果。
 
-自动检测 CI 平台（GitHub Actions、GitLab CI、Jenkins 等）并使用相应工具获取构建日志。
+## 确认目标与授权
 
-## Overview
+按以下优先级定位：用户指定的 run URL/ID、指定的 PR/MR、当前分支关联的请求、当前
+分支最新 run。检测实际 CI 平台和仓库 workflow，不假设 provider 或 base。
 
-This command analyzes CI/CD build logs, identifies the root cause of failures, and provides fixes for common issues.
+修改前确认：
 
-## Execution Steps
+- PR/MR 的 base 和 head SHA；
+- 失败 run 的 head SHA，以及它是否仍代表最新 head；
+- 用户授权的是本地修复，还是也包括 commit/push；
+- 当前 worktree 是否存在无关用户改动。
 
-### 1. 检测 CI 平台（第一步）
-按优先级检测当前项目使用的 CI 平台：
+本地 head 与失败 SHA 不一致时，先 fetch 并厘清上下文，不能直接应用过期 finding。
 
-```bash
-# 1. 检测 GitHub Actions
-[ -d ".github/workflows" ] && echo "GitHub Actions"
+## 诊断
 
-# 2. 检测 GitLab CI
-[ -f ".gitlab-ci.yml" ] && echo "GitLab CI"
+先读取 failed job log，再按需查看完整日志；定位第一个因果失败，而不是后续噪声。多个
+job 同时失败时，先判断是否存在共同根因。
 
-# 3. 检测 Jenkins
-[ -f "Jenkinsfile" ] && echo "Jenkins"
+把问题归类为代码/测试、依赖、配置、基础设施、flaky，或 synthetic merge ref 导致；
+可行时用最窄的等价命令在本地复现。
 
-# 4. 检测 Azure Pipelines
-[ -f "azure-pipelines.yml" ] && echo "Azure Pipelines"
+怀疑分支过期时，同步前必须确认：
 
-# 5. 检测 CircleCI
-[ -d ".circleci" ] && echo "CircleCI"
-```
+- 失败行为来自 base 而非 PR head，或 merge ref 能解释差异；
+- 分支确实落后配置的 base；
+- 仓库 workflow 允许所选 merge/rebase 策略；
+- worktree 足够干净，不会危及用户改动。
 
-### 2. 根据平台获取失败构建
+不得把无关的 base 文件复制进 PR 来满足 merge-ref 检查。缺少相应授权时不得 rebase、
+autostash 或 force push。
 
-**GitHub Actions**:
-```bash
-# 获取当前分支的最近失败 workflow run
-gh run list --branch $(git branch --show-current) --limit 10 --json databaseId,status,conclusion,name,createdAt \
-  | jq -r '.[] | select(.conclusion == "failure") | .databaseId' | head -1
+## 修复与验证
 
-# 获取失败日志
-gh run view <run-id> --log-failed
-```
+- 在 PR 范围内修复根因。
+- 只有旧测试预期可证明错误时才能修改测试；不得仅为 CI 通过而删除、skip、放宽测试
+  或增加 retry。
+- 除非任务本身针对这些配置，否则不得修改 CI workflow、lint 政策或 required-check
+  配置。
+- 行为发生变化时增加回归测试。
+- 运行失败命令或最接近的本地等价命令，再执行相称的 format、lint、typecheck、build
+  或 integration 检查。
 
-**GitLab CI**:
-```bash
-# 获取当前项目失败的 pipeline
-glab api "/projects/:fullpath/pipelines?status=failed&per_page=5" \
-  | jq -r '.[0].id'
+如果已授权 commit/push，只用显式路径创建聚焦 commit，正常 push，并监控当前 head
+的新 run。再次失败时继续诊断。如果 CI 在合理监控窗口后仍 queued/running，应报告
+pending 状态和 run URL，不能宣称成功。
 
-# 获取失败日志
-glab api "/projects/:fullpath/jobs/<job-id>/trace"
-```
+## 报告
 
-**Jenkins**:
-```bash
-# 需要 Jenkins CLI 或 API 调用
-# JENKINS_URL="https://jenkins.example.com"
-# curl -s "$JENKINS_URL/job/<job-name>/lastFailedBuild/consoleText"
-```
-
-### 3. Identify Project Context
-- Extract project name from directory structure
-- Get current branch name and recent commits
-
-### 4. Analyze Build Logs
-- Parse build log output for error messages
-- Identify failure stage (build, test, lint, deploy)
-- Extract stack traces and error codes
-
-### 5. Diagnose Root Cause
-Categorize the failure type:
-
-| Category | Common Causes |
-|----------|---------------|
-| **Build Errors** | Syntax errors, missing dependencies, version conflicts |
-| **Test Failures** | Broken tests, flaky tests, environment issues |
-| **Lint Errors** | Code style violations, unused imports |
-| **Infrastructure** | Resource limits, network issues, timeouts |
-| **Configuration** | Invalid settings, missing secrets, wrong environment |
-
-### 6. Apply Fixes
-Based on the diagnosis, implement appropriate fixes:
-
-**Dependency Issues**:
-- Update package manager files (`package.json`, `go.mod`, `requirements.txt`)
-- Run dependency installation commands
-- Pin specific versions if needed
-
-**Build Errors**:
-- Fix syntax errors
-- Resolve import/require issues
-- Update build configuration
-
-**Test Failures**:
-- Fix broken test logic
-- Update test expectations
-- Handle flaky tests with retries
-
-**Lint Issues**:
-- Run auto-formatting tools
-- Fix style violations
-- Update lint rules if needed
-
-### 7. Verify and Report
-- Display diagnosis summary
-- List all changes made
-- Provide instructions for re-running build
-- Suggest manual review if needed
-
-## Usage
-
-```
-/fix-ci
-```
-
-## Requirements
-
-- Git repository with CI/CD configuration
-- **GitHub Actions**: GitHub CLI (`gh`) installed and authenticated
-- **GitLab CI**: GitLab CLI (`glab`) installed and authenticated
-- **Jenkins**: Jenkins CLI or API access
-
-## Supported CI Platforms
-
-| Platform | Detection Method | CLI Tool |
-|----------|-----------------|----------|
-| **GitHub Actions** | `.github/workflows/` directory exists | `gh` |
-| **GitLab CI** | `.gitlab-ci.yml` file exists | `glab` |
-| **Jenkins** | `Jenkinsfile` exists | Jenkins CLI/API |
-| **Azure Pipelines** | `azure-pipelines.yml` exists | Azure CLI |
-| **CircleCI** | `.circleci/` directory exists | CircleCI CLI |
-
-## Platform Detection Script
-
-```bash
-detect_ci_platform() {
-    if [ -d ".github/workflows" ]; then
-        echo "github"
-    elif [ -f ".gitlab-ci.yml" ]; then
-        echo "gitlab"
-    elif [ -f "Jenkinsfile" ]; then
-        echo "jenkins"
-    elif [ -f "azure-pipelines.yml" ]; then
-        echo "azure"
-    elif [ -d ".circleci" ]; then
-        echo "circleci"
-    else
-        echo "unknown"
-    fi
-}
-```
-
-## Example Output
-
-```
-## CI Failure Diagnosis
-
-### Build Information
-- Platform: GitHub Actions
-- Workflow: ci.yml
-- Branch: feature/new-auth
-- Commit: a1b2c3d
-- Status: Failed
-
-### Root Cause
-**Category**: Build Error
-**Issue**: Missing dependency `@types/node` not found
-
-### Fix Applied
-Updated package.json:
-+ "devDependencies": {
-+   "@types/node": "^20.0.0"
-+ }
-
-Run `npm install` to install new dependencies.
-
-### Next Steps
-1. Review changes
-2. Run tests locally: `npm test`
-3. Commit and push to trigger new build
-```
-
-## CLI Installation
-
-```bash
-# GitHub CLI
-brew install gh
-gh auth login
-
-# GitLab CLI
-brew install glab
-glab auth login
-```
+说明目标 run 和 SHA、根因证据、修改文件、本地检查、commit/push 状态，以及最新 CI
+结果和 URL。明确区分：已修复且绿色、已修复但仍 pending、无关基础设施失败、flaky
+失败，以及缺少用户授权而 blocked。

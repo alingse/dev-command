@@ -1,4 +1,5 @@
 ---
+name: weekly-work-summary
 description: 生成本周工作总结（基于最近 7 天的合并请求/MR）
 ---
 
