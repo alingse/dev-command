@@ -1,4 +1,5 @@
 ---
+name: apply-mr-comment-review
 description: Review and apply PR/MR comments from code review platforms
 ---
 
